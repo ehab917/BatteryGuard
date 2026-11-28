@@ -2,7 +2,9 @@ package com.batteryguard
 
 import android.Manifest
 import android.app.Activity
+import android.app.WallpaperManager
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -52,7 +54,23 @@ class MainActivity : Activity() {
             textSize = 18f
             setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
         }
-        listOf(big, sub, status, btn, settingsBtn).forEach { root.addView(it) }
+        val wallpaperBtn = Button(this).apply {
+            text = "🎨 خلفية البطارية الحيّة"
+            textSize = 18f
+            setOnClickListener {
+                try {
+                    startActivity(
+                        Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(
+                            WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+                            ComponentName(this@MainActivity, BatteryWallpaperService::class.java)
+                        )
+                    )
+                } catch (e: Exception) {
+                    startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER))
+                }
+            }
+        }
+        listOf(big, sub, status, btn, settingsBtn, wallpaperBtn).forEach { root.addView(it) }
         setContentView(root)
     }
 
@@ -95,7 +113,7 @@ class MainActivity : Activity() {
                 else -> Color.parseColor("#F44336")
             }
         )
-        sub.text = if (chg) "بتشحن ⚡" else "شغّال على البطارية"
+        sub.text = (if (chg) "بتشحن ⚡" else "شغّال على البطارية") + "\n" + BatteryInfo.details(this, i)
     }
 
     private fun refresh() {

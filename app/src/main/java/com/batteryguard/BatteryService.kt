@@ -11,7 +11,15 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.Icon
 import android.graphics.PixelFormat
 import android.media.AudioAttributes
 import android.media.Ringtone
@@ -62,7 +70,7 @@ class BatteryService : Service() {
             this, receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
-        val notif = ongoing(first?.let { level(it) } ?: 0, first?.let { charging(it) } ?: false)
+        val notif = ongoing(first)
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(1, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
@@ -111,7 +119,7 @@ class BatteryService : Service() {
         val lvl = level(i)
         val chg = charging(i)
         lastLevel = lvl
-        nm.notify(1, ongoing(lvl, chg))
+        nm.notify(1, ongoing(i))
 
         if (chg) {
             alerted.clear()
@@ -161,14 +169,45 @@ class BatteryService : Service() {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
-    private fun ongoing(lvl: Int, chg: Boolean): Notification =
-        Notification.Builder(this, "status")
-            .setSmallIcon(R.drawable.ic_stat_battery)
+    private fun ongoing(i: Intent?): Notification {
+        val lvl = i?.let { level(it) } ?: 0
+        val chg = i?.let { charging(it) } ?: false
+        val detail = i?.let { BatteryInfo.details(this, it) } ?: ""
+        val text = (if (chg) "بتشحن ⚡" else "الحماية شغالة") +
+            (if (detail.isNotEmpty()) " • $detail" else "")
+        return Notification.Builder(this, "status")
+            .setSmallIcon(numberIcon(lvl, chg))
             .setContentTitle("البطارية $lvl%")
-            .setContentText(if (chg) "بتشحن ⚡" else "الحماية شغالة")
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(openApp())
             .build()
+    }
+
+    // أيقونة شريط الحالة: الرقم نفسه. لو بتشحن بيظهر الرقم جوه مستطيل أبيض مصمت.
+    private fun numberIcon(lvl: Int, chg: Boolean): Icon {
+        val size = 96
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val s = lvl.toString()
+        p.textSize = when (s.length) { 3 -> 46f; 2 -> 70f; else -> 80f }
+        if (chg) {
+            c.drawRoundRect(RectF(0f, 6f, size.toFloat(), size - 6f), 18f, 18f, p)
+            p.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+        }
+        val y = size / 2f - (p.descent() + p.ascent()) / 2f
+        c.drawText(s, size / 2f, y, p)
+        return Icon.createWithBitmap(bmp)
+    }
 
     private fun notifyAlert(id: Int, title: String, text: String, loud: Boolean) {
         val b = Notification.Builder(this, "alerts")
