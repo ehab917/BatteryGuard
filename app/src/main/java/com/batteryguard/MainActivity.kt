@@ -19,7 +19,9 @@ import android.provider.Settings
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 
 class MainActivity : Activity() {
@@ -43,20 +45,40 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.parseColor("#101418"))
             setPadding(48, 48, 48, 48)
         }
-        big = TextView(this).apply { textSize = 120f; gravity = Gravity.CENTER; setTextColor(Color.WHITE) }
-        sub = TextView(this).apply { textSize = 20f; gravity = Gravity.CENTER; setTextColor(Color.LTGRAY) }
+        big = TextView(this).apply { textSize = 96f; gravity = Gravity.CENTER; setTextColor(Color.WHITE) }
+        sub = TextView(this).apply { textSize = 18f; gravity = Gravity.CENTER; setTextColor(Color.LTGRAY) }
         status = TextView(this).apply {
-            textSize = 16f; setTextColor(Color.WHITE); setPadding(0, 64, 0, 32)
+            textSize = 16f; setTextColor(Color.WHITE); setPadding(0, 48, 0, 24)
         }
         btn = Button(this).apply { textSize = 18f; setOnClickListener { onButton() } }
+
         val settingsBtn = Button(this).apply {
             text = "⚙️ الإعدادات"
             textSize = 18f
             setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
         }
-        val wallpaperBtn = Button(this).apply {
-            text = "🎨 خلفية البطارية الحيّة"
+
+        val lockBtn = Button(this).apply {
+            text = "🔒 تطبيق خلفية شاشة القفل"
             textSize = 18f
+            setOnClickListener {
+                prefs.edit().putBoolean("lockWp", true).apply()
+                ContextCompat.startForegroundService(
+                    this@MainActivity,
+                    Intent(this@MainActivity, BatteryService::class.java)
+                        .setAction(BatteryService.ACTION_APPLY_LOCK)
+                )
+                Toast.makeText(
+                    this@MainActivity,
+                    "اتطبقت على شاشة القفل، اقفل الشاشة وشوفها 👌",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+
+        val liveBtn = Button(this).apply {
+            text = "🎨 بديل: خلفية حيّة متحركة"
+            textSize = 14f
             setOnClickListener {
                 try {
                     startActivity(
@@ -70,8 +92,13 @@ class MainActivity : Activity() {
                 }
             }
         }
-        listOf(big, sub, status, btn, settingsBtn, wallpaperBtn).forEach { root.addView(it) }
-        setContentView(root)
+
+        listOf(big, sub, status, btn, lockBtn, settingsBtn, liveBtn).forEach { root.addView(it) }
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(Color.parseColor("#101418"))
+            addView(root)
+        })
     }
 
     override fun onResume() {
@@ -100,11 +127,8 @@ class MainActivity : Activity() {
     private fun mark(ok: Boolean) = if (ok) "✅" else "❌"
 
     private fun show(i: Intent) {
-        val l = i.getIntExtra(BatteryManager.EXTRA_LEVEL, 0)
-        val s = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
-        val pct = l * 100 / s
-        val st = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-        val chg = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL
+        val pct = BatteryInfo.level(i)
+        val chg = BatteryInfo.charging(i)
         big.text = "$pct%"
         big.setTextColor(
             when {

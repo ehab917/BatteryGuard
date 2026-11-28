@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.app.WallpaperManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -14,20 +15,16 @@ import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
 import android.graphics.PixelFormat
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
-import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.Icon
 import android.media.AudioAttributes
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -36,11 +33,13 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import java.util.concurrent.Executors
 
 class BatteryService : Service() {
 
     companion object {
         const val ACTION_TEST = "com.batteryguard.TEST"
+        const val ACTION_APPLY_LOCK = "com.batteryguard.APPLY_LOCK"
     }
 
     private lateinit var nm: NotificationManager
@@ -52,16 +51,25 @@ class BatteryService : Service() {
     private var fullAlerted = false
     private var lastLevel = 0
     private var lastCharging = false
+    private var lastInfo = ""
+    private var lockLevel = -1
+    private var lockCharging = false
+    private val exec = Executors.newSingleThreadExecutor()
+    private val alertKeys = setOf("low1", "low2", "crit", "full", "fullOn", "soundOn")
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = handle(intent)
     }
 
-    // أي تغيير في الإعدادات: نصفّر التنبيهات ونعيد رسم الكبسولة فوراً
-    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-        alerted.clear()
-        fullAlerted = false
-        updateCapsule(lastLevel, lastCharging)
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key in alertKeys) {
+            alerted.clear()
+            fullAlerted = false
+        }
+        if (key != null && key.startsWith("capsule")) updateCapsule(lastLevel, lastCharging)
+        if ((key != null && key.startsWith("wp")) || key == "lockWp") {
+            if (prefs.getBoolean("lockWp", false)) applyLockWallpaper()
+        }
     }
 
     override fun onCreate() {
@@ -85,8 +93,9 @@ class BatteryService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_TEST) {
-            alertLow(lastLevel, prefs.getInt("crit", 10))
+        when (intent?.action) {
+            ACTION_TEST -> alertLow(lastLevel, prefs.getInt("crit", 10))
+            ACTION_APPLY_LOCK -> applyLockWallpaper()
         }
         return START_STICKY
     }
@@ -99,6 +108,7 @@ class BatteryService : Service() {
         removeOverlay()
         removeCapsule()
         stopAlarm()
+        exec.shutdown()
         super.onDestroy()
     }
 
@@ -113,8 +123,13 @@ class BatteryService : Service() {
         val chg = BatteryInfo.charging(i)
         lastLevel = lvl
         lastCharging = chg
+        lastInfo = BatteryInfo.details(this, i)
         nm.notify(1, ongoing(i))
         updateCapsule(lvl, chg)
+
+        if (prefs.getBoolean("lockWp", false) && (lvl != lockLevel || chg != lockCharging)) {
+            applyLockWallpaper()
+        }
 
         if (chg) {
             alerted.clear()
@@ -147,12 +162,40 @@ class BatteryService : Service() {
         if (critical && prefs.getBoolean("soundOn", true)) startAlarm()
     }
 
+    // ================= خلفية شاشة القفل (ثابتة وبتتحدث مع الشحن) =================
+    @Suppress("DEPRECATION")
+    private fun applyLockWallpaper() {
+        lockLevel = lastLevel
+        lockCharging = lastCharging
+        val lvl = lastLevel.toFloat()
+        val chg = lastCharging
+        val info = lastInfo
+        val dm = DisplayMetrics()
+        getSystemService(WindowManager::class.java).defaultDisplay.getRealMetrics(dm)
+        val w = dm.widthPixels
+        val h = dm.heightPixels
+        val appCtx = applicationContext
+        exec.execute {
+            try {
+                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                WallpaperArt(prefs).draw(Canvas(bmp), w.toFloat(), h.toFloat(), lvl, chg, info, 0f)
+                WallpaperManager.getInstance(appCtx)
+                    .setBitmap(bmp, null, true, WallpaperManager.FLAG_LOCK)
+                bmp.recycle()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    // ================= الإشعارات =================
     private fun createChannels() {
         nm.deleteNotificationChannel("status")
+        nm.deleteNotificationChannel("status2")
+        // أقل أولوية: من غير أيقونة في الشريط العلوي ومن غير ظهور على شاشة القفل
         nm.createNotificationChannel(
-            NotificationChannel("status2", "حالة البطارية", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                setSound(null, null)
-                enableVibration(false)
+            NotificationChannel("status3", "حالة البطارية", NotificationManager.IMPORTANCE_MIN).apply {
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_SECRET
             }
         )
         nm.createNotificationChannel(
@@ -174,38 +217,17 @@ class BatteryService : Service() {
         val detail = i?.let { BatteryInfo.details(this, it) } ?: ""
         val text = (if (chg) "بتشحن ⚡" else "الحماية شغالة") +
             (if (detail.isNotEmpty()) " • $detail" else "")
-        return Notification.Builder(this, "status2")
-            .setSmallIcon(numberIcon(lvl, chg))
+        return Notification.Builder(this, "status3")
+            .setSmallIcon(R.drawable.ic_stat_battery)
             .setContentTitle("البطارية $lvl%")
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setVisibility(Notification.VISIBILITY_SECRET)
             .setContentIntent(openApp())
             .build()
-    }
-
-    // أيقونة شريط الحالة: الرقم نفسه. لو بتشحن بيظهر جوه مستطيل أبيض مصمت.
-    private fun numberIcon(lvl: Int, chg: Boolean): Icon {
-        val size = 96
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val s = lvl.toString()
-        p.textSize = when (s.length) { 3 -> 52f; 2 -> 78f; else -> 90f }
-        if (chg) {
-            c.drawRoundRect(RectF(0f, 6f, size.toFloat(), size - 6f), 18f, 18f, p)
-            p.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
-        }
-        val y = size / 2f - (p.descent() + p.ascent()) / 2f
-        c.drawText(s, size / 2f, y, p)
-        return Icon.createWithBitmap(bmp)
     }
 
     private fun notifyAlert(id: Int, title: String, text: String, loud: Boolean) {

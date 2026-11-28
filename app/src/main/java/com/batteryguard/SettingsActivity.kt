@@ -42,7 +42,8 @@ class SettingsActivity : Activity() {
         col.addView(text("لو الكبسولة غطّت أيقونة أو الكاميرا، غيّر مكانها أو الإزاحة.", 14f, Color.LTGRAY, 16))
 
         // ---------- الخلفية ----------
-        col.addView(text("🎨 الخلفية الحيّة", 20f, green, 56))
+        col.addView(text("🔒 خلفية شاشة القفل", 20f, green, 56))
+        switch(col, "تحديث الخلفية تلقائي مع الشحن", "lockWp", false)
         radio(col, "الشكل", "wpStyle", 0, listOf("حلقة", "رقم بس"))
         switch(col, "موجة هادية في آخر الشاشة", "wpWave", true)
         slider(col, "ارتفاع الرقم في الشاشة", "wpY", 60, 25, 85, "%")
