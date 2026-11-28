@@ -15,19 +15,20 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
-import android.graphics.PixelFormat
 import android.media.AudioAttributes
 import android.media.Ringtone
 import android.media.RingtoneManager
-import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -45,18 +46,22 @@ class BatteryService : Service() {
     private lateinit var nm: NotificationManager
     private lateinit var prefs: SharedPreferences
     private var overlay: View? = null
+    private var capsule: TextView? = null
     private var ringtone: Ringtone? = null
     private val alerted = mutableSetOf<Int>()
     private var fullAlerted = false
     private var lastLevel = 0
+    private var lastCharging = false
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = handle(intent)
     }
 
+    // أي تغيير في الإعدادات: نصفّر التنبيهات ونعيد رسم الكبسولة فوراً
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         alerted.clear()
         fullAlerted = false
+        updateCapsule(lastLevel, lastCharging)
     }
 
     override fun onCreate() {
@@ -92,21 +97,9 @@ class BatteryService : Service() {
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
         unregisterReceiver(receiver)
         removeOverlay()
+        removeCapsule()
         stopAlarm()
         super.onDestroy()
-    }
-
-    private fun level(i: Intent): Int {
-        val l = i.getIntExtra(BatteryManager.EXTRA_LEVEL, 0)
-        val s = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
-        return (l * 100) / s
-    }
-
-    private fun charging(i: Intent): Boolean {
-        val st = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-        return st == BatteryManager.BATTERY_STATUS_CHARGING ||
-            st == BatteryManager.BATTERY_STATUS_FULL ||
-            i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
     }
 
     private fun thresholds() = listOf(
@@ -116,10 +109,12 @@ class BatteryService : Service() {
     ).distinct().sorted()
 
     private fun handle(i: Intent) {
-        val lvl = level(i)
-        val chg = charging(i)
+        val lvl = BatteryInfo.level(i)
+        val chg = BatteryInfo.charging(i)
         lastLevel = lvl
+        lastCharging = chg
         nm.notify(1, ongoing(i))
+        updateCapsule(lvl, chg)
 
         if (chg) {
             alerted.clear()
@@ -153,8 +148,12 @@ class BatteryService : Service() {
     }
 
     private fun createChannels() {
+        nm.deleteNotificationChannel("status")
         nm.createNotificationChannel(
-            NotificationChannel("status", "حالة البطارية", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel("status2", "حالة البطارية", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                setSound(null, null)
+                enableVibration(false)
+            }
         )
         nm.createNotificationChannel(
             NotificationChannel("alerts", "تنبيهات الشحن", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -170,12 +169,12 @@ class BatteryService : Service() {
     )
 
     private fun ongoing(i: Intent?): Notification {
-        val lvl = i?.let { level(it) } ?: 0
-        val chg = i?.let { charging(it) } ?: false
+        val lvl = i?.let { BatteryInfo.level(it) } ?: 0
+        val chg = i?.let { BatteryInfo.charging(it) } ?: false
         val detail = i?.let { BatteryInfo.details(this, it) } ?: ""
         val text = (if (chg) "بتشحن ⚡" else "الحماية شغالة") +
             (if (detail.isNotEmpty()) " • $detail" else "")
-        return Notification.Builder(this, "status")
+        return Notification.Builder(this, "status2")
             .setSmallIcon(numberIcon(lvl, chg))
             .setContentTitle("البطارية $lvl%")
             .setContentText(text)
@@ -188,7 +187,7 @@ class BatteryService : Service() {
             .build()
     }
 
-    // أيقونة شريط الحالة: الرقم نفسه. لو بتشحن بيظهر الرقم جوه مستطيل أبيض مصمت.
+    // أيقونة شريط الحالة: الرقم نفسه. لو بتشحن بيظهر جوه مستطيل أبيض مصمت.
     private fun numberIcon(lvl: Int, chg: Boolean): Icon {
         val size = 96
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -199,7 +198,7 @@ class BatteryService : Service() {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val s = lvl.toString()
-        p.textSize = when (s.length) { 3 -> 46f; 2 -> 70f; else -> 80f }
+        p.textSize = when (s.length) { 3 -> 52f; 2 -> 78f; else -> 90f }
         if (chg) {
             c.drawRoundRect(RectF(0f, 6f, size.toFloat(), size - 6f), 18f, 18f, p)
             p.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
@@ -220,6 +219,86 @@ class BatteryService : Service() {
         nm.notify(id, b.build())
     }
 
+    // ================= الكبسولة فوق شريط الحالة =================
+    private fun dp(v: Float) = (v * resources.displayMetrics.density).toInt()
+
+    private fun statusBarHeight(): Int {
+        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id > 0) resources.getDimensionPixelSize(id) else dp(24f)
+    }
+
+    private fun levelColor(lvl: Int) = when {
+        lvl > 50 -> 0xFF4CAF50.toInt()
+        lvl > 30 -> 0xFFFFC107.toInt()
+        else -> 0xFFF44336.toInt()
+    }
+
+    private fun updateCapsule(lvl: Int, chg: Boolean) {
+        if (!prefs.getBoolean("capsuleOn", true) || !Settings.canDrawOverlays(this)) {
+            removeCapsule()
+            return
+        }
+        val wm = getSystemService(WindowManager::class.java)
+        val sbh = statusBarHeight()
+        val h = (sbh * prefs.getInt("capsuleSize", 90) / 100f).toInt()
+        val pos = prefs.getInt("capsulePos", 1) // 0 شمال، 1 وسط، 2 يمين
+        val off = dp(prefs.getInt("capsuleOffset", 0).toFloat())
+        val color = levelColor(lvl)
+
+        val fresh = capsule == null
+        val tv = capsule ?: TextView(this).apply {
+            gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            includeFontPadding = false
+        }.also { capsule = it }
+
+        tv.text = (if (chg) "⚡" else "") + "$lvl%"
+        tv.setTextColor(color)
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, h * 0.62f)
+        tv.setPadding(dp(8f), 0, dp(8f), 0)
+        tv.background = GradientDrawable().apply {
+            cornerRadius = h / 2f
+            setColor(0xE6101418.toInt())
+            setStroke(dp(1f), color)
+        }
+
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            h,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or when (pos) {
+                0 -> Gravity.LEFT
+                2 -> Gravity.RIGHT
+                else -> Gravity.CENTER_HORIZONTAL
+            }
+            x = if (pos == 1) 0 else off
+            y = (sbh - h) / 2
+            if (Build.VERSION.SDK_INT >= 28) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        try {
+            if (fresh) wm.addView(tv, lp) else wm.updateViewLayout(tv, lp)
+        } catch (_: Exception) {
+            capsule = null
+        }
+    }
+
+    private fun removeCapsule() {
+        capsule?.let {
+            try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: Exception) {}
+        }
+        capsule = null
+    }
+
+    // ================= شاشة التنبيه الحمرا =================
     private fun showOverlay(lvl: Int, msg: String) {
         if (!Settings.canDrawOverlays(this)) return
         removeOverlay()
