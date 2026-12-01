@@ -58,7 +58,12 @@ object HealthTracker {
     fun officialHealth(ctx: Context): Int? {
         if (Build.VERSION.SDK_INT < 34) return null
         val bm = ctx.getSystemService(BatteryManager::class.java)
-        val v = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_STATE_OF_HEALTH)
+        // BATTERY_PROPERTY_STATE_OF_HEALTH = 10 (مش ظاهر كاسم في SDK 34، فبنستخدم رقمه مباشرة)
+        val v = try {
+            bm.getIntProperty(10)
+        } catch (e: Throwable) {
+            Int.MIN_VALUE
+        }
         return if (v in 1..100) v else null
     }
 
