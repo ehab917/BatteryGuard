@@ -54,6 +54,7 @@ class BatteryService : Service() {
     private var lastInfo = ""
     private var lockLevel = -1
     private var lockCharging = false
+    private var lastSampleLevel = -1
     private val exec = Executors.newSingleThreadExecutor()
     private val alertKeys = setOf("low1", "low2", "crit", "full", "fullOn", "soundOn")
 
@@ -62,12 +63,13 @@ class BatteryService : Service() {
     }
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key in alertKeys) {
+        val k = key ?: ""
+        if (k in alertKeys) {
             alerted.clear()
             fullAlerted = false
         }
-        if (key != null && key.startsWith("capsule")) updateCapsule(lastLevel, lastCharging)
-        if ((key != null && key.startsWith("wp")) || key == "lockWp") {
+        if (k.startsWith("capsule") || k == "theme") updateCapsule(lastLevel, lastCharging)
+        if (k.startsWith("wp") || k == "lockWp" || k == "theme") {
             if (prefs.getBoolean("lockWp", false)) applyLockWallpaper()
         }
     }
@@ -124,6 +126,10 @@ class BatteryService : Service() {
         lastLevel = lvl
         lastCharging = chg
         lastInfo = BatteryInfo.details(this, i)
+        if (lvl != lastSampleLevel) {
+            lastSampleLevel = lvl
+            HealthTracker.sample(this, prefs, lvl)
+        }
         nm.notify(1, ongoing(i))
         updateCapsule(lvl, chg)
 
@@ -249,11 +255,7 @@ class BatteryService : Service() {
         return if (id > 0) resources.getDimensionPixelSize(id) else dp(24f)
     }
 
-    private fun levelColor(lvl: Int) = when {
-        lvl > 50 -> 0xFF4CAF50.toInt()
-        lvl > 30 -> 0xFFFFC107.toInt()
-        else -> 0xFFF44336.toInt()
-    }
+    private fun levelColor(lvl: Int) = Themes.color(prefs, lvl)
 
     private fun updateCapsule(lvl: Int, chg: Boolean) {
         if (!prefs.getBoolean("capsuleOn", true) || !Settings.canDrawOverlays(this)) {

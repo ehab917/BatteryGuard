@@ -93,7 +93,17 @@ class MainActivity : Activity() {
             }
         }
 
-        listOf(big, sub, status, btn, lockBtn, settingsBtn, liveBtn).forEach { root.addView(it) }
+        val diagBtn = Button(this).apply {
+            text = "🩺 تشخيص وصحة البطارية"
+            textSize = 18f
+            setOnClickListener { startActivity(Intent(this@MainActivity, DiagnosticsActivity::class.java)) }
+        }
+        val testBtn = Button(this).apply {
+            text = "🔌 اختبار الشاحن"
+            textSize = 18f
+            setOnClickListener { startActivity(Intent(this@MainActivity, ChargerTestActivity::class.java)) }
+        }
+        listOf(big, sub, status, btn, lockBtn, diagBtn, testBtn, settingsBtn, liveBtn).forEach { root.addView(it) }
         setContentView(ScrollView(this).apply {
             isFillViewport = true
             setBackgroundColor(Color.parseColor("#101418"))
@@ -130,13 +140,7 @@ class MainActivity : Activity() {
         val pct = BatteryInfo.level(i)
         val chg = BatteryInfo.charging(i)
         big.text = "$pct%"
-        big.setTextColor(
-            when {
-                pct > 50 -> Color.parseColor("#4CAF50")
-                pct > 30 -> Color.parseColor("#FFC107")
-                else -> Color.parseColor("#F44336")
-            }
-        )
+        big.setTextColor(Themes.color(prefs, pct))
         sub.text = (if (chg) "بتشحن ⚡" else "شغّال على البطارية") + "\n" + BatteryInfo.details(this, i)
     }
 

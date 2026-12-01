@@ -29,18 +29,14 @@ class WallpaperArt(private val prefs: SharedPreferences) {
     private val path = Path()
     private val oval = RectF()
 
-    private fun levelColor(v: Float) = when {
-        v > 50 -> 0xFF4CAF50.toInt()
-        v > 30 -> 0xFFFFC107.toInt()
-        else -> 0xFFF44336.toInt()
-    }
+    private fun levelColor(v: Float) = Themes.color(prefs, v.toInt())
 
     fun draw(c: Canvas, bw: Float, bh: Float, level: Float, charging: Boolean, info: String, phase: Float) {
         val col = levelColor(level)
         text.setShadowLayer(bw * 0.01f, 0f, bw * 0.003f, 0x66000000)
 
         bg.shader = LinearGradient(
-            0f, 0f, 0f, bh, 0xFF0B0F14.toInt(), 0xFF1A2230.toInt(), Shader.TileMode.CLAMP
+            0f, 0f, 0f, bh, Themes.current(prefs).bgTop, Themes.current(prefs).bgBottom, Shader.TileMode.CLAMP
         )
         c.drawRect(0f, 0f, bw, bh, bg)
 

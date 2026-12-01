@@ -21,7 +21,31 @@ object BatteryInfo {
             i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
     }
 
-    /** سطر تفاصيل: نوع الشاحن • التيار • الوقت المتبقي • الحرارة • الجهد */
+    /** التيار اللحظي بالمللي أمبير (قيمة مطلقة)، أو 0 لو الموبايل مش بيدّيه. */
+    fun currentMa(ctx: Context): Int {
+        val bm = ctx.getSystemService(BatteryManager::class.java)
+        val raw = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+        if (raw == Int.MIN_VALUE) return 0
+        var cur = Math.abs(raw)
+        if (cur > 10000) cur /= 1000 // بعض الموبايلات بترجّع ميكرو أمبير
+        return cur
+    }
+
+    /** قوة الشحن التقريبية بالواط = التيار × جهد البطارية. */
+    fun powerWatts(ctx: Context, i: Intent): Float {
+        val v = i.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) / 1000f
+        return currentMa(ctx) / 1000f * v
+    }
+
+    fun speedLabel(w: Float) = when {
+        w < 5f -> "بطيء جداً"
+        w < 10f -> "بطيء"
+        w < 18f -> "عادي"
+        w < 33f -> "سريع"
+        else -> "سريع جداً"
+    }
+
+    /** سطر تفاصيل: نوع الشاحن • القوة • الوقت المتبقي • الحرارة • الجهد */
     fun details(ctx: Context, i: Intent): String {
         val parts = mutableListOf<String>()
         if (charging(i)) {
@@ -34,12 +58,11 @@ object BatteryInfo {
             }
             src?.let { parts.add(it) }
 
-            val bm = ctx.getSystemService(BatteryManager::class.java)
-            var cur = Math.abs(bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW))
-            if (cur > 10000) cur /= 1000
-            if (cur > 0) parts.add("$cur mA")
+            val w = powerWatts(ctx, i)
+            if (w > 0.3f) parts.add(String.format(Locale.US, "%.1f واط (%s)", w, speedLabel(w)))
 
             if (Build.VERSION.SDK_INT >= 28) {
+                val bm = ctx.getSystemService(BatteryManager::class.java)
                 val ms = bm.computeChargeTimeRemaining()
                 if (ms > 0) {
                     val m = ms / 60000

@@ -5,6 +5,9 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.view.View
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -32,6 +35,9 @@ class SettingsActivity : Activity() {
         }
 
         col.addView(text("⚙️ الإعدادات", 26f, Color.WHITE, 0))
+
+        col.addView(text("🎨 الثيم (لون الكبسولة والخلفية)", 20f, green, 48))
+        themeRadio(col)
 
         // ---------- الكبسولة ----------
         col.addView(text("🔢 كبسولة الرقم في الشريط العلوي", 20f, green, 48))
@@ -134,6 +140,25 @@ class SettingsActivity : Activity() {
                 setPadding(8, 8, 32, 8)
                 isChecked = idx == cur
                 setOnClickListener { prefs.edit().putInt(key, idx).apply() }
+            })
+        }
+        parent.addView(group)
+    }
+
+    private fun themeRadio(parent: LinearLayout) {
+        val cur = prefs.getInt("theme", 0)
+        val group = RadioGroup(this)
+        Themes.all.forEachIndexed { idx, t ->
+            val label = SpannableString("● ${t.name}")
+            label.setSpan(ForegroundColorSpan(t.accent ?: green), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            group.addView(RadioButton(this).apply {
+                id = View.generateViewId()
+                text = label
+                textSize = 16f
+                setTextColor(Color.WHITE)
+                setPadding(8, 12, 8, 12)
+                isChecked = idx == cur
+                setOnClickListener { prefs.edit().putInt("theme", idx).apply() }
             })
         }
         parent.addView(group)
