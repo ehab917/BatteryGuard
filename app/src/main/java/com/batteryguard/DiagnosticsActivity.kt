@@ -1,6 +1,7 @@
 package com.batteryguard
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
@@ -121,6 +122,12 @@ class DiagnosticsActivity : Activity() {
         else -> "لا يوجد"
     }
 
+    @Suppress("DEPRECATION")
+    private fun serviceRunning(): Boolean {
+        val am = getSystemService(ActivityManager::class.java)
+        return am.getRunningServices(100).any { it.service.className == BatteryService::class.java.name }
+    }
+
     private fun refresh() {
         val i = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return
         val sb = StringBuilder()
@@ -179,6 +186,10 @@ class DiagnosticsActivity : Activity() {
         } else {
             row("دورات الشحن", "غير متاح (محتاج أندرويد 14+)")
         }
+
+        sb.append("\n— التشغيل التلقائي بعد الريستارت —\n")
+        row("الخدمة شغالة دلوقتي؟", if (serviceRunning()) "نعم ✅" else "لا ❌")
+        sb.append(BootLog.read(this)).append("\n")
 
         body.text = sb.toString()
     }

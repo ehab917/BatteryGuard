@@ -5,6 +5,8 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.view.View
+import android.media.RingtoneManager
+import android.net.Uri
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -55,6 +57,12 @@ class SettingsActivity : Activity() {
         slider(col, "ارتفاع الرقم في الشاشة", "wpY", 60, 25, 85, "%")
         slider(col, "الحجم", "wpSize", 15, 8, 25, "%")
         switch(col, "إظهار الحرارة والجهد تحت الرقم", "wpInfo", false)
+
+        // ---------- النغمات ----------
+        col.addView(text("🔔 النغمات (من نغمات موبايلك)", 20f, green, 56))
+        toneRow(col, "التنبيه العادي", "tone_normal", RingtoneManager.TYPE_NOTIFICATION, 11)
+        toneRow(col, "التنبيه الحرج", "tone_crit", RingtoneManager.TYPE_ALARM, 12)
+        toneRow(col, "افصل الشاحن", "tone_full", RingtoneManager.TYPE_NOTIFICATION, 13)
 
         // ---------- تنبيهات الشحن الواطي ----------
         col.addView(text("⚠️ لما البطارية تقل", 20f, green, 56))
@@ -162,5 +170,60 @@ class SettingsActivity : Activity() {
             })
         }
         parent.addView(group)
+    }
+
+    private class ToneRow(val key: String, val label: String, val tv: TextView)
+    private val toneRows = mutableMapOf<Int, ToneRow>()
+
+    private fun toneTitle(key: String): String {
+        val s = prefs.getString(key, "") ?: ""
+        if (s.isEmpty()) return "الافتراضي"
+        return try {
+            RingtoneManager.getRingtone(this, Uri.parse(s))?.getTitle(this) ?: "مخصصة"
+        } catch (e: Exception) {
+            "مخصصة"
+        }
+    }
+
+    private fun toneRow(parent: LinearLayout, label: String, key: String, type: Int, code: Int) {
+        val tv = text("$label: ${toneTitle(key)}", 17f, Color.WHITE, 32)
+        toneRows[code] = ToneRow(key, label, tv)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(Button(this).apply {
+            text = "اختيار نغمة"
+            setOnClickListener { pickTone(key, type, code) }
+        })
+        row.addView(Button(this).apply {
+            text = "الافتراضي"
+            setOnClickListener {
+                prefs.edit().remove(key).apply()
+                tv.text = "$label: الافتراضي"
+            }
+        })
+        parent.addView(tv)
+        parent.addView(row)
+    }
+
+    private fun pickTone(key: String, type: Int, code: Int) {
+        val cur = prefs.getString(key, "") ?: ""
+        val i = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+            putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALL)
+            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+            putExtra(RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI, RingtoneManager.getDefaultUri(type))
+            if (cur.isNotEmpty()) putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(cur))
+        }
+        startActivityForResult(i, code)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val row = toneRows[requestCode] ?: return
+        if (resultCode != RESULT_OK) return
+        val uri = data?.getParcelableExtra<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+        if (uri == null) prefs.edit().remove(row.key).apply()
+        else prefs.edit().putString(row.key, uri.toString()).apply()
+        row.tv.text = "${row.label}: ${toneTitle(row.key)}"
     }
 }

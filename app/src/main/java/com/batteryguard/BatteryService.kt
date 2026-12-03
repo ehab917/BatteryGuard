@@ -21,6 +21,7 @@ import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
@@ -47,6 +48,7 @@ class BatteryService : Service() {
     private var overlay: View? = null
     private var capsule: TextView? = null
     private var ringtone: Ringtone? = null
+    private var tonePlayer: Ringtone? = null
     private val alerted = mutableSetOf<Int>()
     private var fullAlerted = false
     private var lastLevel = 0
@@ -86,11 +88,17 @@ class BatteryService : Service() {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         val notif = ongoing(first)
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(1, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(1, notif)
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(1, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(1, notif)
+            }
+            BootLog.add(this, "الخدمة اشتغلت ✅")
+        } catch (e: Throwable) {
+            BootLog.add(this, "فشل startForeground ❌ ${e.javaClass.simpleName}: ${e.message}")
         }
+        WatchdogJobService.schedule(this)
         first?.let { handle(it) }
     }
 
@@ -102,9 +110,15 @@ class BatteryService : Service() {
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        BootLog.add(this, "التطبيق اتمسح من الأخيرة (الخدمة المفروض تكمّل)")
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        BootLog.add(this, "الخدمة اتقفلت")
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
         unregisterReceiver(receiver)
         removeOverlay()
@@ -146,6 +160,7 @@ class BatteryService : Service() {
             if (prefs.getBoolean("fullOn", true) && lvl >= full && !fullAlerted) {
                 fullAlerted = true
                 notifyAlert(3, "افصل الشاحن 🔌", "البطارية وصلت $lvl%، فصل الشاحن يحافظ على عمرها.", false)
+                playTone("tone_full", RingtoneManager.TYPE_NOTIFICATION, false)
             }
             if (lvl < full) fullAlerted = false
         } else {
@@ -165,7 +180,11 @@ class BatteryService : Service() {
         val msg = if (critical) "البطارية هتخلص! حط الشاحن دلوقتي" else "البطارية واطية، اشحن الموبايل"
         notifyAlert(2, "⚠️ البطارية $lvl%", msg, true)
         showOverlay(lvl, msg)
-        if (critical && prefs.getBoolean("soundOn", true)) startAlarm()
+        if (critical) {
+            if (prefs.getBoolean("soundOn", true)) startAlarm()
+        } else {
+            playTone("tone_normal", RingtoneManager.TYPE_NOTIFICATION, false)
+        }
     }
 
     // ================= خلفية شاشة القفل (ثابتة وبتتحدث مع الشحن) =================
@@ -204,8 +223,11 @@ class BatteryService : Service() {
                 lockscreenVisibility = Notification.VISIBILITY_SECRET
             }
         )
+        // القناة بقت من غير صوت: النغمة بتتشغّل من التطبيق حسب اللي اخترته
+        nm.deleteNotificationChannel("alerts")
         nm.createNotificationChannel(
-            NotificationChannel("alerts", "تنبيهات الشحن", NotificationManager.IMPORTANCE_HIGH).apply {
+            NotificationChannel("alerts2", "تنبيهات الشحن", NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(null, null)
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 600, 300, 600, 300, 900)
             }
@@ -237,7 +259,7 @@ class BatteryService : Service() {
     }
 
     private fun notifyAlert(id: Int, title: String, text: String, loud: Boolean) {
-        val b = Notification.Builder(this, "alerts")
+        val b = Notification.Builder(this, "alerts2")
             .setSmallIcon(R.drawable.ic_stat_battery)
             .setContentTitle(title)
             .setContentText(text)
@@ -371,9 +393,29 @@ class BatteryService : Service() {
         overlay = null
     }
 
+    private fun toneUri(key: String, type: Int): Uri {
+        val s = prefs.getString(key, "") ?: ""
+        return if (s.isNotEmpty()) Uri.parse(s) else RingtoneManager.getDefaultUri(type)
+    }
+
+    private fun playTone(key: String, type: Int, loop: Boolean) {
+        try {
+            tonePlayer?.stop()
+            tonePlayer = RingtoneManager.getRingtone(this, toneUri(key, type))?.apply {
+                audioAttributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                isLooping = loop
+                play()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     private fun startAlarm() {
         if (ringtone?.isPlaying == true) return
-        ringtone = RingtoneManager.getRingtone(this, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))?.apply {
+        ringtone = RingtoneManager.getRingtone(this, toneUri("tone_crit", RingtoneManager.TYPE_ALARM))?.apply {
             audioAttributes = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ALARM)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -386,5 +428,7 @@ class BatteryService : Service() {
     private fun stopAlarm() {
         ringtone?.stop()
         ringtone = null
+        tonePlayer?.stop()
+        tonePlayer = null
     }
 }

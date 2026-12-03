@@ -103,7 +103,13 @@ class MainActivity : Activity() {
             textSize = 18f
             setOnClickListener { startActivity(Intent(this@MainActivity, ChargerTestActivity::class.java)) }
         }
-        listOf(big, sub, status, btn, lockBtn, diagBtn, testBtn, settingsBtn, liveBtn).forEach { root.addView(it) }
+        val autoBtn = Button(this).apply {
+            text = "🚀 التشغيل التلقائي بعد الريستارت"
+            textSize = 16f
+            setOnClickListener { openAutoStart() }
+        }
+        WatchdogJobService.schedule(this)
+        listOf(big, sub, status, btn, lockBtn, diagBtn, testBtn, autoBtn, settingsBtn, liveBtn).forEach { root.addView(it) }
         setContentView(ScrollView(this).apply {
             isFillViewport = true
             setBackgroundColor(Color.parseColor("#101418"))
@@ -174,6 +180,30 @@ class MainActivity : Activity() {
                 refresh()
             }
         }
+    }
+
+    private fun openAutoStart() {
+        val candidates = listOf(
+            "com.coloros.safecenter" to "com.coloros.safecenter.permission.startup.StartupAppListActivity",
+            "com.coloros.safecenter" to "com.coloros.safecenter.startupapp.StartupAppListActivity",
+            "com.oppo.safe" to "com.oppo.safe.permission.startup.StartupAppListActivity",
+            "com.miui.securitycenter" to "com.miui.permcenter.autostart.AutoStartManagementActivity",
+            "com.huawei.systemmanager" to "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+            "com.vivo.permissionmanager" to "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"
+        )
+        for ((pkg, cls) in candidates) {
+            try {
+                startActivity(Intent().setComponent(ComponentName(pkg, cls)))
+                return
+            } catch (_: Exception) {
+            }
+        }
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        Toast.makeText(
+            this,
+            "افتح: استخدام البطارية ← فعّل التشغيل التلقائي والنشاط في الخلفية",
+            Toast.LENGTH_LONG
+        ).show()
     }
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
